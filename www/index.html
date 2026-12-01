@@ -18,11 +18,12 @@
     .stat-box { background: #0f172a; padding: 10px; border-radius: 12px; }
     .stat-val { font-size: 20px; font-weight: 700; color: #38bdf8; }
     .stat-lbl { font-size: 11px; color: #94a3b8; margin-top: 2px; }
-    .controls { display: flex; gap: 10px; }
-    button.action { flex: 1; padding: 14px; border: none; border-radius: 12px; font-size: 15px; font-weight: 700; cursor: pointer; }
+    .controls { display: flex; gap: 8px; }
+    button.action { flex: 1; padding: 14px 10px; border: none; border-radius: 12px; font-size: 14px; font-weight: 700; cursor: pointer; }
     #btnStart { background: #22c55e; color: #052e16; }
     #btnStop { background: #ef4444; color: white; display: none; }
-    #btnReset { background: #475569; color: white; max-width: 90px; }
+    #btnGpx { background: #f97316; color: white; display: none; }
+    #btnReset { background: #475569; color: white; max-width: 78px; }
   </style>
 </head>
 <body>
@@ -42,6 +43,7 @@
     <div class="controls">
       <button class="action" id="btnStart">MULAI LARI</button>
       <button class="action" id="btnStop">BERHENTI</button>
+      <button class="action" id="btnGpx">UNDUH GPX</button>
       <button class="action" id="btnReset">RESET</button>
     </div>
   </div>
@@ -68,7 +70,7 @@
 
     let marker = null;
     let pathLine = L.polyline([], { color: '#f97316', weight: 5 }).addTo(map);
-    let coords = [];
+    let trackPoints = [];
     let isRunning = false;
     let totalDist = 0;
     let seconds = 0;
@@ -85,6 +87,7 @@
     function updatePosition(pos) {
       const lat = pos.coords.latitude;
       const lng = pos.coords.longitude;
+      const ele = pos.coords.altitude || 0;
       const acc = Math.round(pos.coords.accuracy);
       document.getElementById('gpsStatus').textContent = `GPS Aktif (±${acc}m)`;
 
@@ -97,24 +100,25 @@
       }
 
       if (isRunning && acc <= 35) {
-        if (coords.length > 0) {
-          const prev = coords[coords.length - 1];
-          const d = haversine(prev[0], prev[1], lat, lng);
+        const nowIso = new Date().toISOString();
+        if (trackPoints.length > 0) {
+          const prev = trackPoints[trackPoints.length - 1];
+          const d = haversine(prev.lat, prev.lng, lat, lng);
           if (d >= 0.003) {
             totalDist += d;
-            coords.push([lat, lng]);
-            pathLine.setLatLngs(coords);
+            trackPoints.push({ lat, lng, ele, time: nowIso });
+            pathLine.setLatLngs(trackPoints.map(p => [p.lat, p.lng]));
             document.getElementById('distVal').textContent = totalDist.toFixed(2);
           }
         } else {
-          coords.push([lat, lng]);
-          pathLine.setLatLngs(coords);
+          trackPoints.push({ lat, lng, ele, time: nowIso });
+          pathLine.setLatLngs([[lat, lng]]);
         }
       }
     }
 
     if ('geolocation' in navigator) {
-      navigator.geolocation.watchPosition(updatePosition, (err) => {
+      navigator.geolocation.watchPosition(updatePosition, () => {
         document.getElementById('gpsStatus').textContent = 'Aktifkan GPS HP!';
       }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 });
     }
@@ -122,6 +126,7 @@
     document.getElementById('btnStart').onclick = () => {
       isRunning = true;
       document.getElementById('btnStart').style.display = 'none';
+      document.getElementById('btnGpx').style.display = 'none';
       document.getElementById('btnStop').style.display = 'block';
       timerInt = setInterval(() => {
         seconds++;
@@ -142,13 +147,46 @@
       clearInterval(timerInt);
       document.getElementById('btnStop').style.display = 'none';
       document.getElementById('btnStart').style.display = 'block';
-      document.getElementById('btnStart').textContent = 'LANJUT LARI';
+      document.getElementById('btnStart').textContent = 'LANJUT';
+      if (trackPoints.length >= 2) {
+        document.getElementById('btnGpx').style.display = 'block';
+      }
+    };
+
+    document.getElementById('btnGpx').onclick = () => {
+      if (trackPoints.length < 2) return alert('Belum ada rute terekam!');
+      const startTime = trackPoints[0].time;
+      const trkpts = trackPoints.map(p =>
+        `      <trkpt lat="${p.lat}" lon="${p.lng}"><ele>${p.ele.toFixed(1)}</ele><time>${p.time}</time></trkpt>`
+      ).join('\n');
+
+      const gpxContent = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="RunTrack App" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata><time>${startTime}</time></metadata>
+  <trk>
+    <name>Lari RunTrack</name>
+    <type>running</type>
+    <trkseg>
+${trkpts}
+    </trkseg>
+  </trk>
+</gpx>`;
+
+      const blob = new Blob([gpxContent], { type: 'application/gpx+xml' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `RunTrack_${new Date().toISOString().slice(0,10)}.gpx`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     };
 
     document.getElementById('btnReset').onclick = () => {
       isRunning = false;
       clearInterval(timerInt);
-      coords = [];
+      trackPoints = [];
       totalDist = 0;
       seconds = 0;
       pathLine.setLatLngs([]);
@@ -156,6 +194,7 @@
       document.getElementById('timeVal').textContent = '00:00';
       document.getElementById('paceVal').textContent = `0'00"`;
       document.getElementById('btnStop').style.display = 'none';
+      document.getElementById('btnGpx').style.display = 'none';
       document.getElementById('btnStart').style.display = 'block';
       document.getElementById('btnStart').textContent = 'MULAI LARI';
     };
